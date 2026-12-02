@@ -36,14 +36,12 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
   onSave,
   settings,
 }) => {
-  if (!isOpen || !order) return null;
-
   const [namaPelanggan, setNamaPelanggan] = useState('');
   const [nomorWa, setNomorWa] = useState('');
   const [opsiPengambilan, setOpsiPengambilan] = useState<OpsiPengambilan>('Self Pick-up');
   const [kategoriLayanan, setKategoriLayanan] = useState<KategoriLayanan>('Pakaian');
   const [alamat, setAlamat] = useState('');
-  const [customWeight, setCustomWeight] = useState<number>(order.berat);
+  const [customWeight, setCustomWeight] = useState<number>(order?.berat || 1);
   const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -54,7 +52,7 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
   };
 
   const hargaPerKg = getRateForCategory(kategoriLayanan);
-  const currentTotal = Math.round(customWeight * hargaPerKg);
+  const currentTotal = Math.round((customWeight || 0) * hargaPerKg);
 
   // Sync state saat modal terbuka atau order berganti
   useEffect(() => {
@@ -79,6 +77,8 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
     }
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  if (!isOpen || !order) return null;
 
   const handleSubmit = async (isFinal: boolean) => {
     setErrorMessage('');

@@ -24,8 +24,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   isUsingSupabase,
   hasFonnteToken,
 }) => {
-  if (!isOpen) return null;
-
   const [activeTab, setActiveTab] = useState<'tarif' | 'wa' | 'gerai'>('tarif');
   const [hargaPakaian, setHargaPakaian] = useState<number>(settings.harga_pakaian || settings.harga_per_kg || 6000);
   const [hargaSprei, setHargaSprei] = useState<number>(settings.harga_sprei || 12000);
@@ -51,6 +49,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
+  React.useEffect(() => {
+    if (isOpen) {
+      setHargaPakaian(settings.harga_pakaian || settings.harga_per_kg || 6000);
+      setHargaSprei(settings.harga_sprei || 12000);
+      setHargaKarpet(settings.harga_karpet || 15000);
+      setNamaLaundry(settings.nama_laundry || 'Smart Laundry Express');
+      setAlamatLaundry(settings.alamat_laundry || '');
+      setKontakLaundry(settings.kontak_laundry || '');
+      if (settings.template_wa_konfirmasi) setTplKonfirmasi(settings.template_wa_konfirmasi);
+      if (settings.template_wa_selesai_pickup) setTplSelesaiPickup(settings.template_wa_selesai_pickup);
+      if (settings.template_wa_selesai_delivery) setTplSelesaiDelivery(settings.template_wa_selesai_delivery);
+    }
+  }, [isOpen, settings]);
+
   // Keyboard shortcut: Escape to close
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -61,6 +73,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

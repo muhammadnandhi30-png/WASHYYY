@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS public.settings (
 INSERT INTO public.settings (key, value, description)
 VALUES 
     ('harga_per_kg', '6000', 'Tarif standar cuci reguler per kilogram (dalam Rupiah)'),
+    ('harga_pakaian', '6000', 'Tarif cuci pakaian per kilogram (dalam Rupiah)'),
+    ('harga_sprei', '12000', 'Tarif cuci sprey/bedcover per kilogram (dalam Rupiah)'),
+    ('harga_karpet', '15000', 'Tarif cuci karpet per kilogram (dalam Rupiah)'),
     ('nama_laundry', 'Smart Laundry Express', 'Nama gerai laundry pada struk & pesan WhatsApp'),
     ('alamat_laundry', 'Jl. Sukses Makmur No. 42, Jakarta', 'Alamat fisik laundry'),
     ('kontak_laundry', '081234567890', 'Nomor CS laundry')
@@ -68,6 +71,7 @@ CREATE TABLE IF NOT EXISTS public.orders (
         CHECK (status_pembayaran IN ('Belum Bayar', 'Lunas')),
     metode_pembayaran VARCHAR(20) 
         CHECK (metode_pembayaran IS NULL OR metode_pembayaran IN ('Tunai', 'Transfer', 'QRIS')),
+    kategori_layanan VARCHAR(30) DEFAULT 'Pakaian',
     is_draft BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT TIMEZONE('Asia/Jakarta', NOW()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT TIMEZONE('Asia/Jakarta', NOW()),

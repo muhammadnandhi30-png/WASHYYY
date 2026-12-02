@@ -61,12 +61,16 @@ export function createApiRouter(io: SocketIOServer) {
       // Emit event socket
       io.emit('order:created', order);
 
-      // Kirim WA konfirmasi jika bukan draft dan ada nomor WA (background non-blocking)
+      // Await pengiriman WA agar langsung terkirim tuntas sebelum serverless response selesai
+      let waResult: any = null;
       if (order.is_draft === false && order.nomor_wa && order.nomor_wa.trim().length >= 8) {
-        fonnteService.sendOrderConfirmation(order).catch(console.error);
+        waResult = await fonnteService.sendOrderConfirmation(order).catch((err) => {
+          console.error('[Fonnte] Error:', err);
+          return { success: false, error: err?.message || 'Gagal mengirim WA' };
+        });
       }
 
-      res.status(201).json({ success: true, data: order });
+      res.status(201).json({ success: true, data: order, waResult });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
@@ -104,12 +108,16 @@ export function createApiRouter(io: SocketIOServer) {
       // Emit socket order:updated
       io.emit('order:updated', order);
 
-      // Jika data telah dilengkapi (bukan draft lagi) dan ada nomor WA, kirim WA konfirmasi order
+      // Await pengiriman WA konfirmasi agar tidak terhenti di Vercel Serverless
+      let waResult: any = null;
       if (updates.is_draft === false && order.nomor_wa && order.nomor_wa.trim().length >= 8) {
-        fonnteService.sendOrderConfirmation(order).catch(console.error);
+        waResult = await fonnteService.sendOrderConfirmation(order).catch((err) => {
+          console.error('[Fonnte] Error:', err);
+          return { success: false, error: err?.message || 'Gagal mengirim WA' };
+        });
       }
 
-      res.json({ success: true, data: order });
+      res.json({ success: true, data: order, waResult });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
@@ -135,17 +143,21 @@ export function createApiRouter(io: SocketIOServer) {
       // Broadcast update ke client
       io.emit('order:updated', updated);
 
-      // Jika status berubah menjadi "Selesai", kirim notifikasi WA otomatis via Fonnte!
+      // Jika status berubah menjadi "Selesai", kirim notifikasi WA otomatis via Fonnte (await agar instan di Vercel!)
+      let waResult: any = null;
       if (status_cucian === 'Selesai' && prevOrder.status_cucian !== 'Selesai') {
         if (updated.nomor_wa && updated.nomor_wa.trim().length >= 8) {
           console.log(`[Status] Order ${updated.kode_invoice} Selesai. Memicu notifikasi WA...`);
-          fonnteService.sendOrderCompleted(updated).catch(console.error);
+          waResult = await fonnteService.sendOrderCompleted(updated).catch((err) => {
+            console.error('[Fonnte] Error:', err);
+            return { success: false, error: err?.message || 'Gagal mengirim WA' };
+          });
         } else {
           console.log(`[Status] Order ${updated.kode_invoice} Selesai tanpa nomor WA.`);
         }
       }
 
-      res.json({ success: true, data: updated });
+      res.json({ success: true, data: updated, waResult });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }

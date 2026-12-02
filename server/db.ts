@@ -9,9 +9,11 @@ import { Order, Settings, NotificationLog } from './types.js';
 
 dotenv.config();
 
-// Konfigurasi Supabase
-const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
+// Konfigurasi Supabase (normalisasi URL jika user menyertakan /rest/v1 atau trailing slash)
+const rawSupabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
+const supabaseUrl = rawSupabaseUrl.replace(/\/+$/, '').replace(/\/rest\/v1$/i, '');
+const supabaseKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 export let supabase: SupabaseClient | null = null;
 export let isUsingSupabase = false;
@@ -35,16 +37,35 @@ if (supabaseUrl && supabaseKey) {
 // IN-MEMORY REPOSITORY (FALLBACK & DATA BUFFER)
 // Memastikan aplikasi dapat langsung dijalankan dan diuji tanpa konfigurasi database eksternal
 // ----------------------------------------------------------------------------
-let currentInvoiceSeq = 3;
-
 function generateInvoiceCode(): string {
   const now = new Date();
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');
-  currentInvoiceSeq++;
-  const seqStr = String(currentInvoiceSeq).padStart(3, '0');
-  return `LDR-${year}${month}${day}-${seqStr}`;
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  const rand = String(Math.floor(10 + Math.random() * 90));
+  return `LDR-${year}${month}${day}-${hh}${mm}${ss}${rand}`;
+}
+
+let settingsCacheExpiresAt = 0;
+
+function isNetworkFailure(err: any): boolean {
+  const msg = String(err?.message || err?.details || err || '').toLowerCase();
+  return msg.includes('fetch failed') || msg.includes('enotfound') || msg.includes('econnrefused') || msg.includes('etimedout');
+}
+
+function isMissingColumnError(err: any, columnName: string): boolean {
+  const msg = String(err?.message || err?.details || '').toLowerCase();
+  return (err?.code === '42703' || err?.code === 'PGRST204') && msg.includes(columnName.toLowerCase());
+}
+
+function inferKategori(order: Partial<Order>): 'Pakaian' | 'Sprey' | 'Karpet' {
+  if (order.kategori_layanan) return order.kategori_layanan;
+  if (order.harga_per_kg && order.harga_per_kg === (settingsStore.harga_karpet || 15000)) return 'Karpet';
+  if (order.harga_per_kg && order.harga_per_kg === (settingsStore.harga_sprei || 12000)) return 'Sprey';
+  return 'Pakaian';
 }
 
 let settingsStore: Settings = {
@@ -135,10 +156,74 @@ let notificationLogsStore: NotificationLog[] = [
 // ----------------------------------------------------------------------------
 // DB SERVICE METHODS
 // ----------------------------------------------------------------------------
+async function insertOrderWithFallback(newOrder: Order): Promise<Order> {
+  if (!isUsingSupabase || !supabase) return newOrder;
+
+  const basePayload: any = {
+    id: newOrder.id,
+    kode_invoice: newOrder.kode_invoice,
+    nama_pelanggan: newOrder.nama_pelanggan,
+    nomor_wa: newOrder.nomor_wa,
+    berat: newOrder.berat,
+    harga_per_kg: newOrder.harga_per_kg,
+    total_harga: newOrder.total_harga,
+    status_cucian: newOrder.status_cucian,
+    opsi_pengambilan: newOrder.opsi_pengambilan,
+    alamat: newOrder.alamat,
+    status_pembayaran: newOrder.status_pembayaran,
+    is_draft: newOrder.is_draft,
+    kategori_layanan: newOrder.kategori_layanan || 'Pakaian',
+  };
+
+  let attemptPayload = { ...basePayload };
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { data: inserted, error } = await supabase
+        .from('orders')
+        .insert(attemptPayload)
+        .select()
+        .single();
+
+      if (!error && inserted) {
+        return {
+          ...newOrder,
+          ...inserted,
+          kategori_layanan: inserted.kategori_layanan || newOrder.kategori_layanan || inferKategori(inserted),
+        };
+      }
+
+      if (error) {
+        if (isMissingColumnError(error, 'kategori_layanan')) {
+          delete attemptPayload.kategori_layanan;
+          continue;
+        }
+        if (error.code === '23505') {
+          attemptPayload.kode_invoice = generateInvoiceCode();
+          continue;
+        }
+        if (isNetworkFailure(error) && !isServerless) {
+          console.warn('[DB] Offline / jaringan tidak tersedia, menyimpan sementara di in-memory:', error.message);
+          return newOrder;
+        }
+        throw new Error(error.message || 'Gagal menyimpan order ke Supabase');
+      }
+    } catch (err: any) {
+      if (isNetworkFailure(err) && !isServerless) {
+        console.warn('[DB] Offline / jaringan tidak tersedia, menyimpan sementara di in-memory:', err?.message);
+        return newOrder;
+      }
+      throw err;
+    }
+  }
+
+  return newOrder;
+}
+
 export const db = {
   // SETTINGS
-  async getSettings(): Promise<Settings> {
-    if (isUsingSupabase && supabase) {
+  async getSettings(forceRefresh = false): Promise<Settings> {
+    if (isUsingSupabase && supabase && (forceRefresh || Date.now() > settingsCacheExpiresAt)) {
       try {
         const { data, error } = await supabase.from('settings').select('*');
         if (!error && data) {
@@ -155,6 +240,8 @@ export const db = {
             else if (item.key === 'template_wa_selesai_pickup') mapped.template_wa_selesai_pickup = item.value;
             else if (item.key === 'template_wa_selesai_delivery') mapped.template_wa_selesai_delivery = item.value;
           }
+          settingsStore = mapped;
+          settingsCacheExpiresAt = Date.now() + 30_000;
           return mapped;
         }
       } catch (err) {
@@ -166,6 +253,7 @@ export const db = {
 
   async updateSettings(updates: Partial<Settings>): Promise<Settings> {
     settingsStore = { ...settingsStore, ...updates };
+    settingsCacheExpiresAt = Date.now() + 30_000;
 
     if (isUsingSupabase && supabase) {
       try {
@@ -182,13 +270,12 @@ export const db = {
           'template_wa_selesai_delivery',
         ];
 
-        for (const k of keysToSave) {
-          if ((updates as any)[k] !== undefined) {
-            await supabase.from('settings').upsert({
-              key: k,
-              value: String((updates as any)[k]),
-            });
-          }
+        const upsertRows = keysToSave
+          .filter((k) => (updates as any)[k] !== undefined)
+          .map((k) => ({ key: k, value: String((updates as any)[k]) }));
+
+        if (upsertRows.length > 0) {
+          await supabase.from('settings').upsert(upsertRows);
         }
       } catch (err) {
         console.error('[DB] Gagal menyimpan settings ke Supabase:', err);
@@ -201,16 +288,25 @@ export const db = {
   // ORDERS
   async getAllOrders(): Promise<Order[]> {
     if (isUsingSupabase && supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('orders')
-          .select('*')
-          .order('created_at', { ascending: false });
-        if (!error && data) {
-          return data as Order[];
+      const { data, error } = await supabase
+        .from('orders')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        return (data as Order[]).map((o) => ({
+          ...o,
+          kategori_layanan: inferKategori(o),
+        }));
+      }
+
+      if (error) {
+        if (isNetworkFailure(error) && !isServerless) {
+          console.warn('[DB] Offline / jaringan tidak tersedia, memakai in-memory orders:', error.message);
+        } else {
+          console.error('[DB] Gagal query orders dari Supabase:', error);
+          throw new Error(error.message || 'Gagal memuat riwayat order dari Supabase');
         }
-      } catch (err) {
-        console.error('[DB] Gagal query orders dari Supabase:', err);
       }
     }
     // Sort descending by created_at
@@ -223,7 +319,10 @@ export const db = {
     if (isUsingSupabase && supabase) {
       try {
         const { data, error } = await supabase.from('orders').select('*').eq('id', id).single();
-        if (!error && data) return data as Order;
+        if (!error && data) {
+          const order = data as Order;
+          return { ...order, kategori_layanan: inferKategori(order) };
+        }
       } catch (err) {
         console.error('[DB] Gagal query order by id dari Supabase:', err);
       }
@@ -241,12 +340,13 @@ export const db = {
     alamat?: string;
     is_draft?: boolean;
   }): Promise<Order> {
+    const settings = await this.getSettings();
     const kategori = data.kategori_layanan || 'Pakaian';
     let hargaPerKg = data.harga_per_kg;
     if (!hargaPerKg || isNaN(hargaPerKg)) {
-      hargaPerKg = kategori === 'Sprey' ? (settingsStore.harga_sprei || 12000)
-                 : kategori === 'Karpet' ? (settingsStore.harga_karpet || 15000)
-                 : (settingsStore.harga_pakaian || settingsStore.harga_per_kg || 6000);
+      hargaPerKg = kategori === 'Sprey' ? (settings.harga_sprei || 12000)
+                 : kategori === 'Karpet' ? (settings.harga_karpet || 15000)
+                 : (settings.harga_pakaian || settings.harga_per_kg || 6000);
     }
 
     const roundedBerat = Math.round(data.berat * 100) / 100;
@@ -271,109 +371,26 @@ export const db = {
       updated_at: new Date().toISOString(),
     };
 
-    ordersStore.unshift(newOrder);
-
-    if (isUsingSupabase && supabase) {
-      try {
-        const payload: any = {
-          id: newOrder.id,
-          kode_invoice: newOrder.kode_invoice,
-          nama_pelanggan: newOrder.nama_pelanggan,
-          nomor_wa: newOrder.nomor_wa,
-          berat: newOrder.berat,
-          harga_per_kg: newOrder.harga_per_kg,
-          total_harga: newOrder.total_harga,
-          status_cucian: newOrder.status_cucian,
-          opsi_pengambilan: newOrder.opsi_pengambilan,
-          alamat: newOrder.alamat,
-          status_pembayaran: newOrder.status_pembayaran,
-          is_draft: newOrder.is_draft,
-        };
-
-        const { data: inserted, error } = await supabase
-          .from('orders')
-          .insert(payload)
-          .select()
-          .single();
-
-        if (!error && inserted) {
-          return { ...newOrder, ...inserted, kategori_layanan: kategori };
-        }
-      } catch (err) {
-        console.error('[DB] Gagal insert order ke Supabase:', err);
-      }
-    }
-
-    return newOrder;
+    const saved = await insertOrderWithFallback(newOrder);
+    ordersStore = [saved, ...ordersStore.filter((o) => o.id !== saved.id)];
+    return saved;
   },
 
   async createDraftOrder(berat: number, kategori: 'Pakaian' | 'Sprey' | 'Karpet' = 'Pakaian'): Promise<Order> {
-    const settings = await this.getSettings();
-    let hargaPerKg = settings.harga_pakaian || settings.harga_per_kg || 6000;
-    if (kategori === 'Sprey') hargaPerKg = settings.harga_sprei || 12000;
-    if (kategori === 'Karpet') hargaPerKg = settings.harga_karpet || 15000;
-
-    const roundedBerat = Math.round(berat * 100) / 100;
-    const totalHarga = Math.round(roundedBerat * hargaPerKg);
-
-    const newOrder: Order = {
-      id: crypto.randomUUID(),
-      kode_invoice: generateInvoiceCode(),
-      nama_pelanggan: 'Pelanggan Baru',
-      nomor_wa: '',
-      berat: roundedBerat,
-      harga_per_kg: hargaPerKg,
-      total_harga: totalHarga,
-      status_cucian: 'Menunggu',
-      opsi_pengambilan: 'Self Pick-up',
-      alamat: '',
-      status_pembayaran: 'Belum Bayar',
-      metode_pembayaran: null,
+    return this.createOrder({
+      berat,
       kategori_layanan: kategori,
       is_draft: true,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-
-    ordersStore.unshift(newOrder);
-
-    if (isUsingSupabase && supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('orders')
-          .insert({
-            id: newOrder.id,
-            kode_invoice: newOrder.kode_invoice,
-            nama_pelanggan: newOrder.nama_pelanggan,
-            nomor_wa: newOrder.nomor_wa,
-            berat: newOrder.berat,
-            harga_per_kg: newOrder.harga_per_kg,
-            total_harga: newOrder.total_harga,
-            status_cucian: newOrder.status_cucian,
-            opsi_pengambilan: newOrder.opsi_pengambilan,
-            alamat: newOrder.alamat,
-            status_pembayaran: newOrder.status_pembayaran,
-            is_draft: newOrder.is_draft,
-          })
-          .select()
-          .single();
-
-        if (!error && data) {
-          return data as Order;
-        }
-      } catch (err) {
-        console.error('[DB] Gagal insert order draft ke Supabase:', err);
-      }
-    }
-
-    return newOrder;
+    });
   },
 
   async updateOrder(id: string, updates: Partial<Order>): Promise<Order | null> {
-    const index = ordersStore.findIndex((o) => o.id === id);
-    if (index === -1) return null;
+    let current = ordersStore.find((o) => o.id === id) || null;
+    if (!current && isUsingSupabase && supabase) {
+      current = await this.getOrderById(id);
+    }
+    if (!current) return null;
 
-    const current = ordersStore[index];
     const updated: Order = {
       ...current,
       ...updates,
@@ -387,40 +404,78 @@ export const db = {
       updated.total_harga = Math.round(b * h);
     }
 
-    ordersStore[index] = updated;
+    const idx = ordersStore.findIndex((o) => o.id === id);
+    if (idx !== -1) {
+      ordersStore[idx] = updated;
+    } else {
+      ordersStore.unshift(updated);
+    }
 
     if (isUsingSupabase && supabase) {
-      try {
-        const payload: any = {};
-        const safeColumns = [
-          'nama_pelanggan',
-          'nomor_wa',
-          'berat',
-          'harga_per_kg',
-          'total_harga',
-          'status_cucian',
-          'opsi_pengambilan',
-          'alamat',
-          'status_pembayaran',
-          'metode_pembayaran',
-          'is_draft',
-        ];
-        for (const col of safeColumns) {
-          if ((updates as any)[col] !== undefined) {
-            payload[col] = (updates as any)[col];
-          }
+      const payload: any = {};
+      const safeColumns = [
+        'nama_pelanggan',
+        'nomor_wa',
+        'berat',
+        'harga_per_kg',
+        'total_harga',
+        'status_cucian',
+        'opsi_pengambilan',
+        'alamat',
+        'status_pembayaran',
+        'metode_pembayaran',
+        'kategori_layanan',
+        'is_draft',
+      ];
+      for (const col of safeColumns) {
+        if ((updates as any)[col] !== undefined) {
+          payload[col] = (updates as any)[col];
         }
-        if (updates.berat !== undefined || updates.harga_per_kg !== undefined) {
-          payload.total_harga = updated.total_harga;
-        }
-        payload.updated_at = updated.updated_at;
+      }
+      if (updates.berat !== undefined || updates.harga_per_kg !== undefined) {
+        payload.total_harga = updated.total_harga;
+      }
+      payload.updated_at = updated.updated_at;
 
-        await supabase
+      try {
+        let { data: row, error } = await supabase
           .from('orders')
           .update(payload)
-          .eq('id', id);
-      } catch (err) {
-        console.error('[DB] Gagal update order di Supabase:', err);
+          .eq('id', id)
+          .select()
+          .single();
+
+        if (error && isMissingColumnError(error, 'kategori_layanan')) {
+          delete payload.kategori_layanan;
+          const retry = await supabase
+            .from('orders')
+            .update(payload)
+            .eq('id', id)
+            .select()
+            .single();
+          row = retry.data;
+          error = retry.error;
+        }
+
+        if (error) {
+          if (isNetworkFailure(error) && !isServerless) {
+            return updated;
+          }
+          throw new Error(error.message || 'Gagal memperbarui order di Supabase');
+        }
+
+        if (row) {
+          return {
+            ...updated,
+            ...row,
+            kategori_layanan: updates.kategori_layanan || row.kategori_layanan || inferKategori(row),
+          };
+        }
+      } catch (err: any) {
+        if (isNetworkFailure(err) && !isServerless) {
+          return updated;
+        }
+        throw err;
       }
     }
 
@@ -429,17 +484,24 @@ export const db = {
 
   async deleteOrder(id: string): Promise<boolean> {
     const idx = ordersStore.findIndex((o) => o.id === id);
-    if (idx === -1) return false;
-    ordersStore.splice(idx, 1);
+    if (idx !== -1) {
+      ordersStore.splice(idx, 1);
+    }
 
     if (isUsingSupabase && supabase) {
       try {
-        await supabase.from('orders').delete().eq('id', id);
-      } catch (err) {
-        console.error('[DB] Gagal delete order di Supabase:', err);
+        const { error } = await supabase.from('orders').delete().eq('id', id);
+        if (error) {
+          if (isNetworkFailure(error) && !isServerless) return idx !== -1;
+          throw new Error(error.message || 'Gagal menghapus order di Supabase');
+        }
+        return true;
+      } catch (err: any) {
+        if (isNetworkFailure(err) && !isServerless) return idx !== -1;
+        throw err;
       }
     }
-    return true;
+    return idx !== -1;
   },
 
   // NOTIFICATION LOGS

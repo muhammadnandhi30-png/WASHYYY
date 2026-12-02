@@ -100,12 +100,14 @@ export const fonnteService = {
       return { success: true, data: simulatedResponse };
     }
 
-    // Pengiriman nyata ke API Fonnte dengan retry loop
-    const maxRetries = 2;
+    // Pengiriman nyata ke API Fonnte dengan timeout cepat & 1 retry ringan
+    const maxRetries = 1;
     let attempt = 0;
     let lastError: any = null;
 
     while (attempt <= maxRetries) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
       try {
         console.log(`[Fonnte] Mengirim pesan (Percobaan ${attempt + 1}/${maxRetries + 1}) ke ${formattedPhone}...`);
 
@@ -119,7 +121,9 @@ export const fonnteService = {
             target: formattedPhone,
             message: message,
             countryCode: '62', // Default Indonesia
+            delay: '0', // Kirim instan tanpa antrian delay dari Fonnte
           }),
+          signal: controller.signal,
         });
 
         const result = await response.json();
@@ -141,14 +145,16 @@ export const fonnteService = {
           console.warn(`[Fonnte] Respons API Fonnte gagal:`, result);
         }
       } catch (err: any) {
-        lastError = err?.message || err;
+        lastError = err?.name === 'AbortError' ? 'Timeout koneksi ke Fonnte' : (err?.message || err);
         console.error(`[Fonnte] Terjadi error koneksi:`, err);
+      } finally {
+        clearTimeout(timeoutId);
       }
 
       attempt++;
       if (attempt <= maxRetries) {
-        // Delay 1.5 detik sebelum mencoba lagi
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // Delay singkat 300ms sebelum mencoba lagi
+        await new Promise((resolve) => setTimeout(resolve, 300));
       }
     }
 

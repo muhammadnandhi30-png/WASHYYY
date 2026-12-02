@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Sidebar } from './components/Sidebar.js';
 import { DashboardHeader } from './components/DashboardHeader.js';
 import { ServiceCards, ServiceItem } from './components/ServiceCards.js';
@@ -66,6 +66,7 @@ export default function App() {
 
   const cashierName = 'Kasir';
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const isSavingOrderRef = useRef(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -115,7 +116,7 @@ export default function App() {
       }));
     });
 
-    // Otomatis membuka pop-up saat order baru terbentuk dari kestabilan berat
+    // Otomatis membuka pop-up hanya jika order draft baru terbentuk dari timbangan IoT
     socket.on('order:created', (newOrder: Order) => {
       setOrders((prev) => {
         const exists = prev.some((o) => o.id === newOrder.id);
@@ -123,10 +124,11 @@ export default function App() {
         return [newOrder, ...prev];
       });
 
-      // Tampilkan Pop Up
-      setActiveOrderModal(newOrder);
-      setIsOrderModalOpen(true);
-      showToast(`Order baru terdeteksi: ${newOrder.kode_invoice} (${newOrder.berat} kg)`);
+      if (newOrder.is_draft) {
+        setActiveOrderModal(newOrder);
+        setIsOrderModalOpen(true);
+        showToast(`Order baru terdeteksi: ${newOrder.kode_invoice} (${newOrder.berat} kg)`);
+      }
     });
 
     socket.on('order:updated', (updatedOrder: Order) => {
@@ -144,24 +146,28 @@ export default function App() {
     });
 
     // Sinkronisasi berkala (polling fallback) untuk serverless Vercel / multi-device
-    const pollInterval = setInterval(() => {
+    const syncLatestOrders = () => {
+      if (isSavingOrderRef.current) return;
       api.getOrders().then((latest) => {
+        if (isSavingOrderRef.current) return;
         setOrders((prev) => {
-          if (
-            latest.length !== prev.length ||
-            latest[0]?.id !== prev[0]?.id ||
-            latest[0]?.updated_at !== prev[0]?.updated_at
-          ) {
-            return latest;
-          }
-          return prev;
+          const pendingOptimistic = prev.filter((o) => o.id.startsWith('new-'));
+          const latestMap = new Map(latest.map((o) => [o.id, o]));
+          const prevNonOptimistic = prev.filter((o) => !o.id.startsWith('new-'));
+          const changed =
+            latest.length !== prevNonOptimistic.length ||
+            prevNonOptimistic.some((o) => {
+              const matched = latestMap.get(o.id);
+              return !matched || matched.updated_at !== o.updated_at;
+            });
+          if (!changed && pendingOptimistic.length === 0) return prev;
+          return [...pendingOptimistic, ...latest];
         });
       }).catch(() => {});
-    }, 5000);
-
-    const onFocus = () => {
-      api.getOrders().then(setOrders).catch(() => {});
     };
+
+    const pollInterval = setInterval(syncLatestOrders, 5000);
+    const onFocus = () => syncLatestOrders();
     window.addEventListener('focus', onFocus);
 
     return () => {
@@ -240,6 +246,7 @@ export default function App() {
   // Handler: Simpan data pelanggan dari pop-up (Optimistic Update: langsung tampil di tabel tanpa refresh)
   const handleSaveOrderDraft = async (orderId: string, data: Partial<Order>) => {
     const isNew = orderId.startsWith('new-');
+    isSavingOrderRef.current = true;
 
     // 1. Optimistic Update instan ke state lokal
     const optimisticOrder: Order = {
@@ -289,19 +296,28 @@ export default function App() {
 
       // 2. Perbarui dengan data resmi dari database
       setOrders((prev) => {
-        const withoutTemp = prev.filter((o) => o.id !== orderId && o.id !== savedOrder.id);
-        return [savedOrder, ...withoutTemp];
+        if (isNew) {
+          const withoutTemp = prev.filter((o) => o.id !== orderId && o.id !== savedOrder.id);
+          return [savedOrder, ...withoutTemp];
+        }
+        return prev.map((o) => (o.id === orderId ? savedOrder : o));
       });
 
       showToast(
         data.is_draft === false
-          ? `Order ${savedOrder.kode_invoice} berhasil disimpan.`
+          ? `Order ${savedOrder.kode_invoice} berhasil disimpan & diproses.`
           : `Order ${savedOrder.kode_invoice} disimpan sebagai draft.`
       );
     } catch (err: any) {
+      if (isNew) {
+        setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      } else {
+        api.getOrders().then(setOrders).catch(console.error);
+      }
       showToast('Gagal menyimpan order: ' + err.message);
-      // Reload daftar asli jika terjadi error
-      api.getOrders().then(setOrders).catch(console.error);
+      throw err;
+    } finally {
+      isSavingOrderRef.current = false;
     }
   };
 

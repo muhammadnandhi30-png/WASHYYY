@@ -20,9 +20,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   onClose,
   settings,
 }) => {
-  if (!isOpen || !order) return null;
-
   const receiptRef = useRef<HTMLDivElement>(null);
+
+  if (!isOpen || !order) return null;
 
   const handlePrint = () => {
     window.print();

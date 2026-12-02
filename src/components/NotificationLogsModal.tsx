@@ -17,8 +17,6 @@ export const NotificationLogsModal: React.FC<NotificationLogsModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  if (!isOpen) return null;
-
   const [logs, setLogs] = useState<NotificationLog[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -35,7 +33,9 @@ export const NotificationLogsModal: React.FC<NotificationLogsModalProps> = ({
   };
 
   useEffect(() => {
-    fetchLogs();
+    if (isOpen) {
+      fetchLogs();
+    }
   }, [isOpen]);
 
   // Keyboard shortcut: Escape to close
@@ -48,6 +48,8 @@ export const NotificationLogsModal: React.FC<NotificationLogsModalProps> = ({
     }
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
 
   return (
     <div
