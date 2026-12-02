@@ -357,7 +357,7 @@ export function createApiRouter(io: SocketIOServer) {
   // Endpoint HTTP POST langsung untuk ESP32 ke Vercel / Cloud / Server Lokal
   router.post('/scale/weight', async (req, res) => {
     try {
-      const { device_id, key, weight, stable, rssi } = req.body || {};
+      const { device_id, key, weight, stable, rssi, force_order } = req.body || {};
       const expectedKey = process.env.SCALE_DEVICE_KEY || 'smart-laundry-secret-key-2026';
 
       if (key !== expectedKey) {
@@ -380,7 +380,7 @@ export function createApiRouter(io: SocketIOServer) {
 
       if (parsedWeight < 0.05) {
         hasCreatedOrder = false;
-      } else if (isStable && parsedWeight >= 0.1 && !hasCreatedOrder) {
+      } else if (isStable && parsedWeight >= 0.1 && (Boolean(force_order) || !hasCreatedOrder)) {
         hasCreatedOrder = true;
         createdOrder = await db.createDraftOrder(parsedWeight);
         io.emit('order:created', createdOrder);
