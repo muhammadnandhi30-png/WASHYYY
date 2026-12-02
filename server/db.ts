@@ -12,18 +12,29 @@ dotenv.config();
 // Konfigurasi Supabase (normalisasi URL jika user menyertakan /rest/v1 atau trailing slash)
 const rawSupabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
 const supabaseUrl = rawSupabaseUrl.replace(/\/+$/, '').replace(/\/rest\/v1$/i, '');
-const supabaseKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
 const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
+let supabasePrimary: SupabaseClient | null = null;
+let supabaseAnonFallback: SupabaseClient | null = null;
 export let supabase: SupabaseClient | null = null;
 export let isUsingSupabase = false;
 
-if (supabaseUrl && supabaseKey) {
+if (supabaseUrl && (serviceRoleKey || anonKey)) {
   try {
-    supabase = createClient(supabaseUrl, supabaseKey, {
-      auth: { persistSession: false },
-    });
-    isUsingSupabase = true;
+    if (serviceRoleKey) {
+      supabasePrimary = createClient(supabaseUrl, serviceRoleKey, {
+        auth: { persistSession: false },
+      });
+    }
+    if (anonKey && anonKey !== serviceRoleKey) {
+      supabaseAnonFallback = createClient(supabaseUrl, anonKey, {
+        auth: { persistSession: false },
+      });
+    }
+    supabase = supabasePrimary || supabaseAnonFallback;
+    isUsingSupabase = Boolean(supabase);
     console.log('[Database] Terhubung ke Supabase PostgreSQL:', supabaseUrl);
   } catch (err) {
     console.warn('[Database] Gagal menginisialisasi Supabase client. Menggunakan in-memory storage fallback.', err);
@@ -54,6 +65,36 @@ let settingsCacheExpiresAt = 0;
 function isNetworkFailure(err: any): boolean {
   const msg = String(err?.message || err?.details || err || '').toLowerCase();
   return msg.includes('fetch failed') || msg.includes('enotfound') || msg.includes('econnrefused') || msg.includes('etimedout');
+}
+
+function isInvalidApiKeyError(err: any): boolean {
+  const msg = String(err?.message || err?.hint || err || '').toLowerCase();
+  return msg.includes('unregistered api key') || msg.includes('invalid api key');
+}
+
+function formatSupabaseErrorMessage(err: any, fallbackMsg: string): string {
+  if (isInvalidApiKeyError(err)) {
+    return 'API Key Supabase (SUPABASE_SERVICE_ROLE_KEY / VITE_SUPABASE_ANON_KEY) tidak terdaftar atau salah. Periksa Project Settings -> API Keys di Supabase lalu perbarui .env / Vercel.';
+  }
+  if (err?.code === '42501') {
+    return 'Akses tabel Supabase diblokir Row-Level Security (RLS). Pastikan SUPABASE_SERVICE_ROLE_KEY menggunakan Secret/service_role key yang valid dari Supabase Dashboard.';
+  }
+  return err?.message || fallbackMsg;
+}
+
+async function runSupabase<T>(
+  op: (client: SupabaseClient) => PromiseLike<{ data: T; error: any }>
+): Promise<{ data: T; error: any }> {
+  if (!supabase) {
+    return { data: null as T, error: new Error('Supabase belum dikonfigurasi') };
+  }
+  let res = await op(supabase);
+  if (res.error && isInvalidApiKeyError(res.error) && supabaseAnonFallback && supabase !== supabaseAnonFallback) {
+    console.warn('[Database] SUPABASE_SERVICE_ROLE_KEY tidak terdaftar/valid. Beralih otomatis ke VITE_SUPABASE_ANON_KEY.');
+    supabase = supabaseAnonFallback;
+    res = await op(supabase);
+  }
+  return res;
 }
 
 function isMissingColumnError(err: any, columnName: string): boolean {
@@ -226,11 +267,9 @@ async function insertOrderWithFallback(newOrder: Order): Promise<Order> {
 
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const { data: inserted, error } = await supabase
-        .from('orders')
-        .insert(attemptPayload)
-        .select()
-        .single();
+      const { data: inserted, error } = await runSupabase((client) =>
+        client.from('orders').insert(attemptPayload).select().single()
+      );
 
       if (!error && inserted) {
         return {
@@ -258,7 +297,7 @@ async function insertOrderWithFallback(newOrder: Order): Promise<Order> {
           console.warn('[DB] Offline / jaringan tidak tersedia, menyimpan sementara di in-memory:', error.message);
           return newOrder;
         }
-        throw new Error(error.message || 'Gagal menyimpan order ke Supabase');
+        throw new Error(formatSupabaseErrorMessage(error, 'Gagal menyimpan order ke Supabase'));
       }
     } catch (err: any) {
       if (isNetworkFailure(err) && !isServerless) {
@@ -277,7 +316,7 @@ export const db = {
   async getSettings(forceRefresh = false): Promise<Settings> {
     if (isUsingSupabase && supabase && (forceRefresh || Date.now() > settingsCacheExpiresAt)) {
       try {
-        const { data, error } = await supabase.from('settings').select('*');
+        const { data, error } = await runSupabase((client) => client.from('settings').select('*'));
         if (!error && data) {
           const mapped: any = { ...settingsStore };
           for (const item of data) {
@@ -327,7 +366,7 @@ export const db = {
           .map((k) => ({ key: k, value: String((updates as any)[k]) }));
 
         if (upsertRows.length > 0) {
-          await supabase.from('settings').upsert(upsertRows);
+          await runSupabase((client) => client.from('settings').upsert(upsertRows));
         }
       } catch (err) {
         console.error('[DB] Gagal menyimpan settings ke Supabase:', err);
@@ -340,10 +379,9 @@ export const db = {
   // ORDERS
   async getAllOrders(): Promise<Order[]> {
     if (isUsingSupabase && supabase) {
-      const { data, error } = await supabase
-        .from('orders')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const { data, error } = await runSupabase((client) =>
+        client.from('orders').select('*').order('created_at', { ascending: false })
+      );
 
       if (!error && data) {
         const storeMap = new Map(ordersStore.map((o) => [o.id, o]));
@@ -363,7 +401,7 @@ export const db = {
           console.warn('[DB] Offline / jaringan tidak tersedia, memakai in-memory orders:', error.message);
         } else {
           console.error('[DB] Gagal query orders dari Supabase:', error);
-          throw new Error(error.message || 'Gagal memuat riwayat order dari Supabase');
+          throw new Error(formatSupabaseErrorMessage(error, 'Gagal memuat riwayat order dari Supabase'));
         }
       }
     }
@@ -376,7 +414,9 @@ export const db = {
   async getOrderById(id: string): Promise<Order | null> {
     if (isUsingSupabase && supabase) {
       try {
-        const { data, error } = await supabase.from('orders').select('*').eq('id', id).single();
+        const { data, error } = await runSupabase((client) =>
+          client.from('orders').select('*').eq('id', id).single()
+        );
         if (!error && data) {
           const order = data as Order;
           const cached = ordersStore.find((o) => o.id === id);
@@ -530,12 +570,9 @@ export const db = {
         let row: any = null;
         let error: any = null;
         for (let attempt = 0; attempt < 3; attempt++) {
-          const res = await supabase
-            .from('orders')
-            .update(payload)
-            .eq('id', id)
-            .select()
-            .single();
+          const res = await runSupabase((client) =>
+            client.from('orders').update(payload).eq('id', id).select().single()
+          );
           row = res.data;
           error = res.error;
           if (!error) break;
@@ -554,7 +591,7 @@ export const db = {
           if (isNetworkFailure(error) && !isServerless) {
             return updated;
           }
-          throw new Error(error.message || 'Gagal memperbarui order di Supabase');
+          throw new Error(formatSupabaseErrorMessage(error, 'Gagal memperbarui order di Supabase'));
         }
 
         if (row) {
@@ -584,10 +621,12 @@ export const db = {
 
     if (isUsingSupabase && supabase) {
       try {
-        const { error } = await supabase.from('orders').delete().eq('id', id);
+        const { error } = await runSupabase((client) =>
+          client.from('orders').delete().eq('id', id)
+        );
         if (error) {
           if (isNetworkFailure(error) && !isServerless) return idx !== -1;
-          throw new Error(error.message || 'Gagal menghapus order di Supabase');
+          throw new Error(formatSupabaseErrorMessage(error, 'Gagal menghapus order di Supabase'));
         }
         return true;
       } catch (err: any) {
@@ -609,7 +648,7 @@ export const db = {
 
     if (isUsingSupabase && supabase) {
       try {
-        await supabase.from('notification_logs').insert(newLog);
+        await runSupabase((client) => client.from('notification_logs').insert(newLog));
       } catch (err) {
         console.error('[DB] Gagal mencatat notification_logs di Supabase:', err);
       }
@@ -621,10 +660,9 @@ export const db = {
   async getNotificationLogs(): Promise<NotificationLog[]> {
     if (isUsingSupabase && supabase) {
       try {
-        const { data, error } = await supabase
-          .from('notification_logs')
-          .select('*')
-          .order('created_at', { ascending: false });
+        const { data, error } = await runSupabase((client) =>
+          client.from('notification_logs').select('*').order('created_at', { ascending: false })
+        );
         if (!error && data) return data as NotificationLog[];
       } catch (err) {
         console.error('[DB] Gagal query notification logs:', err);
