@@ -84,8 +84,8 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
     ? mixedItems.length === 1
       ? mixedItems[0].harga_per_kg
       : effectiveWeight > 0
-      ? Math.round(effectiveTotal / effectiveWeight)
-      : singleRate
+        ? Math.round(effectiveTotal / effectiveWeight)
+        : singleRate
     : singleRate;
 
   // Sync state saat modal terbuka atau order berganti
@@ -171,13 +171,13 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
     const itemsPayload: OrderItem[] = isMixedMode
       ? mixedItems
       : [
-          {
-            kategori: kategoriLayanan,
-            berat: effectiveWeight,
-            harga_per_kg: singleRate,
-            subtotal: effectiveTotal,
-          },
-        ];
+        {
+          kategori: kategoriLayanan,
+          berat: effectiveWeight,
+          harga_per_kg: singleRate,
+          subtotal: effectiveTotal,
+        },
+      ];
 
     const finalKategori: KategoriLayanan =
       itemsPayload.length > 1 ? 'Campuran' : itemsPayload[0].kategori;
@@ -224,8 +224,8 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
                   {order.id.startsWith('new-')
                     ? 'Input Order Baru'
                     : order.is_draft
-                    ? 'Order Baru Terdeteksi'
-                    : 'Lengkapi Data Pelanggan'}
+                      ? 'Order Baru Terdeteksi'
+                      : 'Lengkapi Data Pelanggan'}
                 </h3>
                 <span className="text-xs px-2 py-0.5 rounded-md bg-white text-slate-700 font-mono font-semibold border border-slate-200">
                   {order.id.startsWith('new-') ? 'Order Baru' : order.kode_invoice}
@@ -292,18 +292,16 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleToggleMixedMode(false)}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${
-                    !isMixedMode ? 'bg-white text-slate-900 font-bold shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${!isMixedMode ? 'bg-white text-slate-900 font-bold shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                    }`}
                 >
                   1 Layanan
                 </button>
                 <button
                   type="button"
                   onClick={() => handleToggleMixedMode(true)}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${
-                    isMixedMode ? 'bg-white text-sky-700 font-bold shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${isMixedMode ? 'bg-white text-sky-700 font-bold shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                    }`}
                 >
                   Campur Layanan
                 </button>
@@ -316,11 +314,10 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setKategoriLayanan('Pakaian')}
-                    className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-xs transition-colors ${
-                      kategoriLayanan === 'Pakaian'
+                    className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-xs transition-colors ${kategoriLayanan === 'Pakaian'
                         ? 'bg-sky-50 border-sky-600 text-sky-900 font-semibold shadow-xs'
                         : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
+                      }`}
                   >
                     <Shirt className="w-4 h-4 mb-1 text-sky-600" />
                     <span>Pakaian</span>
@@ -332,11 +329,10 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setKategoriLayanan('Sprey')}
-                    className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-xs transition-colors ${
-                      kategoriLayanan === 'Sprey'
+                    className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-xs transition-colors ${kategoriLayanan === 'Sprey'
                         ? 'bg-sky-50 border-sky-600 text-sky-900 font-semibold shadow-xs'
                         : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
+                      }`}
                   >
                     <Layers className="w-4 h-4 mb-1 text-indigo-600" />
                     <span>Sprey / Selimut</span>
@@ -348,11 +344,10 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setKategoriLayanan('Karpet')}
-                    className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-xs transition-colors ${
-                      kategoriLayanan === 'Karpet'
+                    className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-xs transition-colors ${kategoriLayanan === 'Karpet'
                         ? 'bg-sky-50 border-sky-600 text-sky-900 font-semibold shadow-xs'
                         : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
+                      }`}
                   >
                     <Grid className="w-4 h-4 mb-1 text-emerald-600" />
                     <span>Karpet</span>
@@ -466,7 +461,7 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
           {/* Nomor WhatsApp */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Nomor WhatsApp (Untuk Notifikasi Fonnte)
+              Nomor WhatsApp
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
@@ -494,11 +489,10 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
               <button
                 type="button"
                 onClick={() => setOpsiPengambilan('Self Pick-up')}
-                className={`flex items-center justify-center space-x-2 p-3 min-h-[44px] rounded-xl border text-xs font-medium transition-colors ${
-                  opsiPengambilan === 'Self Pick-up'
+                className={`flex items-center justify-center space-x-2 p-3 min-h-[44px] rounded-xl border text-xs font-medium transition-colors ${opsiPengambilan === 'Self Pick-up'
                     ? 'bg-sky-50 border-sky-600 text-sky-800 font-semibold'
                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
+                  }`}
               >
                 <ShoppingBag className="w-4 h-4 text-slate-500" />
                 <span>Self Pick-up (Ambil Sendiri)</span>
@@ -507,11 +501,10 @@ export const AutoOrderModal: React.FC<AutoOrderModalProps> = ({
               <button
                 type="button"
                 onClick={() => setOpsiPengambilan('Delivery')}
-                className={`flex items-center justify-center space-x-2 p-3 min-h-[44px] rounded-xl border text-xs font-medium transition-colors ${
-                  opsiPengambilan === 'Delivery'
+                className={`flex items-center justify-center space-x-2 p-3 min-h-[44px] rounded-xl border text-xs font-medium transition-colors ${opsiPengambilan === 'Delivery'
                     ? 'bg-sky-50 border-sky-600 text-sky-800 font-semibold'
                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
+                  }`}
               >
                 <Truck className="w-4 h-4 text-slate-500" />
                 <span>Delivery (Antar ke Rumah)</span>

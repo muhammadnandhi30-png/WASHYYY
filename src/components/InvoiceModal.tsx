@@ -173,11 +173,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             <div className="flex justify-between items-center text-xs">
               <span className="text-slate-500">Status Pembayaran:</span>
               <span
-                className={`font-bold px-2 py-0.5 rounded ${
-                  order.status_pembayaran === 'Lunas'
+                className={`font-bold px-2 py-0.5 rounded ${order.status_pembayaran === 'Lunas'
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-rose-100 text-rose-800'
-                }`}
+                  }`}
               >
                 {order.status_pembayaran.toUpperCase()}{' '}
                 {order.metode_pembayaran ? `(${order.metode_pembayaran})` : ''}
@@ -195,7 +194,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             <p className="font-medium text-slate-500">Terima kasih atas kunjungan Anda!</p>
             <p>Harap simpan struk ini sebagai bukti pengambilan cucian.</p>
             <p className="font-mono text-[10px] text-slate-400 pt-1">
-              Smart Laundry IoT Management System
+              Layanan Laundry Kilat & Terpercaya
             </p>
           </div>
         </div>

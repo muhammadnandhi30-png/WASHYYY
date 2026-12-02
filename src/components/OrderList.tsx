@@ -142,11 +142,10 @@ export const OrderList: React.FC<OrderListProps> = ({
               <button
                 key={status}
                 onClick={() => setStatusFilter(status)}
-                className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
-                  statusFilter === status
-                    ? 'bg-sky-600 text-white shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-medium transition-colors ${statusFilter === status
+                  ? 'bg-sky-600 text-white shadow-xs font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
                 {status}
               </button>
@@ -180,9 +179,8 @@ export const OrderList: React.FC<OrderListProps> = ({
             {filteredOrders.map((order) => (
               <div
                 key={order.id}
-                className={`bg-white border rounded-xl p-4 shadow-xs space-y-3 transition-colors ${
-                  order.is_draft ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200'
-                }`}
+                className={`bg-white border rounded-xl p-4 shadow-xs space-y-3 transition-colors ${order.is_draft ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200'
+                  }`}
               >
                 {/* Header: Invoice + Time + Status */}
                 <div className="flex items-start justify-between gap-2">
@@ -408,9 +406,8 @@ export const OrderList: React.FC<OrderListProps> = ({
                 {filteredOrders.map((order) => (
                   <tr
                     key={order.id}
-                    className={`hover:bg-slate-50/80 transition-colors ${
-                      order.is_draft ? 'bg-amber-50/30' : ''
-                    }`}
+                    className={`hover:bg-slate-50/80 transition-colors ${order.is_draft ? 'bg-amber-50/30' : ''
+                      }`}
                   >
                     {/* Invoice & Time */}
                     <td className="py-4 px-4 whitespace-nowrap">
