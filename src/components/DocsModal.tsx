@@ -12,9 +12,8 @@ interface DocsModalProps {
 }
 
 export const DocsModal: React.FC<DocsModalProps> = ({ isOpen, onClose }) => {
-  if (!isOpen) return null;
-
   const [activeTab, setActiveTab] = useState<'sql' | 'firmware' | 'guide'>('sql');
+  const [firmwareMode, setFirmwareMode] = useState<'http' | 'udp'>('http');
   const [copied, setCopied] = useState<string | null>(null);
 
   // Keyboard shortcut: Escape to close
@@ -27,6 +26,8 @@ export const DocsModal: React.FC<DocsModalProps> = ({ isOpen, onClose }) => {
     }
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
 
   const copyCode = (code: string, id: string) => {
     navigator.clipboard.writeText(code);
@@ -109,6 +110,119 @@ CREATE POLICY "Akses service role" ON public.orders FOR ALL TO service_role USIN
 CREATE POLICY "Kasir terautentikasi baca orders" ON public.orders FOR SELECT TO authenticated USING (true);
 CREATE POLICY "Kasir terautentikasi insert orders" ON public.orders FOR INSERT TO authenticated WITH CHECK (true);
 CREATE POLICY "Kasir terautentikasi update orders" ON public.orders FOR UPDATE TO authenticated USING (true);`;
+
+  const httpFirmwareCode = `/**
+ * FIRMWARE TIMBANGAN IOT (ESP32 + HX711 -> HTTPS VERCEL)
+ * Endpoint: POST https://domain-vercel-anda.vercel.app/api/scale/weight
+ */
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include "HX711.h"
+
+const char* WIFI_SSID     = "NAMA_WIFI_LAUNDRY";
+const char* WIFI_PASSWORD = "PASSWORD_WIFI";
+const char* SERVER_URL    = "https://washyyy.vercel.app/api/scale/weight";
+const char* DEVICE_ID     = "scale-01";
+const char* DEVICE_KEY    = "smart-laundry-secret-key-2026";
+
+const int LOADCELL_DOUT_PIN = 21;
+const int LOADCELL_SCK_PIN  = 22;
+const int BUTTON_TARE_PIN   = 4;
+const int LED_STATUS_PIN    = 2;
+
+HX711 scale;
+float CALIBRATION_FACTOR = -22800.0;
+unsigned long lastSendTime = 0;
+float lastSentWeight = -1.0;
+bool lastSentStable = false;
+float prevW = 0.0;
+unsigned long stableStart = 0;
+bool isStable = false;
+
+void doTare() {
+  scale.tare();
+  prevW = 0.0;
+  stableStart = 0;
+  isStable = false;
+}
+
+void sendWeight(float w, bool stable) {
+  if (WiFi.status() != WL_CONNECTED) return;
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.begin(client, SERVER_URL);
+  http.setTimeout(4000);
+  http.addHeader("Content-Type", "application/json");
+
+  StaticJsonDocument<256> doc;
+  doc["device_id"] = DEVICE_ID;
+  doc["key"] = DEVICE_KEY;
+  doc["weight"] = round(w * 100.0) / 100.0;
+  doc["stable"] = stable;
+  doc["rssi"] = WiFi.RSSI();
+
+  String payload;
+  serializeJson(doc, payload);
+  int code = http.POST(payload);
+  if (code > 0) {
+    StaticJsonDocument<256> resp;
+    if (!deserializeJson(resp, http.getString()) && resp["tare"] == true) {
+      doTare();
+      lastSentWeight = 0.0;
+      lastSentStable = false;
+    }
+  }
+  http.end();
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED_STATUS_PIN, OUTPUT);
+  pinMode(BUTTON_TARE_PIN, INPUT_PULLUP);
+  scale.begin(LOADCELL_DOUT_PIN, LOADCELL_SCK_PIN);
+  scale.set_scale(CALIBRATION_FACTOR);
+  doTare();
+
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print("."); }
+}
+
+void loop() {
+  if (digitalRead(BUTTON_TARE_PIN) == LOW) {
+    delay(50);
+    if (digitalRead(BUTTON_TARE_PIN) == LOW) {
+      doTare();
+      sendWeight(0.0, false);
+      while (digitalRead(BUTTON_TARE_PIN) == LOW) delay(10);
+    }
+  }
+  if (scale.is_ready()) {
+    float w = scale.get_units(5);
+    if (w < 0.02 && w > -0.05) w = 0.0;
+    if (w < 0) w = 0.0;
+
+    if (abs(w - prevW) < 0.02 && w >= 0.10) {
+      if (stableStart == 0) stableStart = millis();
+      else if (millis() - stableStart >= 2000) isStable = true;
+    } else {
+      stableStart = 0;
+      isStable = false;
+      prevW = w;
+    }
+
+    unsigned long now = millis();
+    if ((now - lastSendTime >= 500) && (abs(w - lastSentWeight) >= 0.03 || isStable != lastSentStable || now - lastSendTime >= 1500)) {
+      lastSendTime = now;
+      lastSentWeight = w;
+      lastSentStable = isStable;
+      sendWeight(w, isStable);
+    }
+  }
+  delay(25);
+}`;
 
   const firmwareCode = `/**
  * FIRMWARE TIMBANGAN IOT (ESP32 + LOADCELL HX711)
@@ -280,11 +394,44 @@ void loop() {
           {activeTab === 'firmware' && (
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <span className="text-xs text-slate-600">
-                  File tersimpan di <code className="text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200">/firmware/esp32_smart_laundry.ino</code>. Buka dengan Arduino IDE.
-                </span>
+                <div className="space-y-1">
+                  <div className="inline-flex bg-slate-100 p-0.5 rounded-lg text-xs font-medium">
+                    <button
+                      type="button"
+                      onClick={() => setFirmwareMode('http')}
+                      className={`px-3 py-1 rounded-md transition-colors ${
+                        firmwareMode === 'http'
+                          ? 'bg-white text-sky-700 font-bold shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      HTTP / Vercel (Cloud)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFirmwareMode('udp')}
+                      className={`px-3 py-1 rounded-md transition-colors ${
+                        firmwareMode === 'udp'
+                          ? 'bg-white text-slate-900 font-bold shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      UDP (Server Lokal)
+                    </button>
+                  </div>
+                  <span className="text-xs text-slate-600 block">
+                    File:{' '}
+                    <code className="text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200">
+                      {firmwareMode === 'http'
+                        ? '/firmware/esp32_vercel_http.ino'
+                        : '/firmware/esp32_smart_laundry.ino'}
+                    </code>
+                  </span>
+                </div>
                 <button
-                  onClick={() => copyCode(firmwareCode, 'firmware')}
+                  onClick={() =>
+                    copyCode(firmwareMode === 'http' ? httpFirmwareCode : firmwareCode, 'firmware')
+                  }
                   className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 border border-slate-200 flex items-center justify-center space-x-1.5 transition-colors self-start sm:self-auto"
                 >
                   {copied === 'firmware' ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-slate-600" />}
@@ -316,7 +463,7 @@ void loop() {
               </div>
 
               <pre className="bg-slate-900 text-slate-100 p-4 rounded-xl border border-slate-800 text-xs font-mono overflow-x-auto leading-relaxed">
-                {firmwareCode}
+                {firmwareMode === 'http' ? httpFirmwareCode : firmwareCode}
               </pre>
             </div>
           )}

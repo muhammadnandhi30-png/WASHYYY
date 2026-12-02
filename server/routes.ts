@@ -306,15 +306,115 @@ export function createApiRouter(io: SocketIOServer) {
   });
 
   // --------------------------------------------------------------------------
-  // 3. SCALE & IOT SIMULATION ENDPOINTS
+  // 3. SCALE & IOT ENDPOINTS (UDP Lokal & HTTP Direct untuk Vercel/Cloud)
   // --------------------------------------------------------------------------
-  router.get('/scale/status', (req, res) => {
-    res.json({ success: true, data: scaleDetector.getStatus() });
+  router.get('/scale/status', async (req, res) => {
+    try {
+      const localStatus = scaleDetector.getStatus();
+      const persisted = await db.getScaleState();
+
+      const localTime = localStatus.lastSeen ? new Date(localStatus.lastSeen).getTime() : 0;
+      const persistedTime = persisted.lastSeen ? new Date(persisted.lastSeen).getTime() : 0;
+
+      if (localTime >= persistedTime && localTime > 0) {
+        return res.json({ success: true, data: localStatus });
+      }
+
+      const isOnline = persistedTime > 0 && Date.now() - persistedTime < 8000;
+      return res.json({
+        success: true,
+        data: {
+          online: isOnline,
+          lastSeen: persisted.lastSeen,
+          currentWeight: persisted.currentWeight,
+          isStable: persisted.isStable,
+          deviceId: persisted.deviceId || 'scale-01',
+          rssi: persisted.rssi,
+        },
+      });
+    } catch (err: any) {
+      res.json({ success: true, data: scaleDetector.getStatus() });
+    }
   });
 
-  router.post('/scale/tare', (req, res) => {
+  router.post('/scale/tare', async (req, res) => {
     sendTareCommandToESP32();
+    try {
+      const current = await db.getScaleState();
+      await db.saveScaleState({
+        ...current,
+        currentWeight: 0,
+        isStable: false,
+        hasCreatedOrderForCurrentLoad: false,
+        tarePending: true,
+      });
+    } catch (err) {
+      console.warn('[Scale Tare] Gagal menyimpan status tare ke database:', err);
+    }
     res.json({ success: true, message: 'Timbangan di-tare ke 0 kg' });
+  });
+
+  // Endpoint HTTP POST langsung untuk ESP32 ke Vercel / Cloud / Server Lokal
+  router.post('/scale/weight', async (req, res) => {
+    try {
+      const { device_id, key, weight, stable, rssi } = req.body || {};
+      const expectedKey = process.env.SCALE_DEVICE_KEY || 'smart-laundry-secret-key-2026';
+
+      if (key !== expectedKey) {
+        return res.status(401).json({
+          success: false,
+          error: 'Device key tidak cocok (periksa SCALE_DEVICE_KEY)',
+        });
+      }
+
+      const parsedWeight = Math.max(0, Math.round((parseFloat(weight) || 0) * 100) / 100);
+      const isStable = Boolean(stable);
+      const devId = String(device_id || 'scale-01');
+      const nowIso = new Date().toISOString();
+
+      const prevState = await db.getScaleState();
+      const shouldTare = Boolean(prevState.tarePending);
+
+      let hasCreatedOrder = Boolean(prevState.hasCreatedOrderForCurrentLoad);
+      let createdOrder: any = null;
+
+      if (parsedWeight < 0.05) {
+        hasCreatedOrder = false;
+      } else if (isStable && parsedWeight >= 0.1 && !hasCreatedOrder) {
+        hasCreatedOrder = true;
+        createdOrder = await db.createDraftOrder(parsedWeight);
+        io.emit('order:created', createdOrder);
+      }
+
+      // Sinkronisasi ke socket lokal bila berjalan di server Node.js non-serverless
+      io.emit('weight:update', {
+        weight: parsedWeight,
+        stable: isStable,
+        online: true,
+        deviceId: devId,
+        timestamp: nowIso,
+      });
+
+      await db.saveScaleState({
+        currentWeight: parsedWeight,
+        isStable,
+        lastSeen: nowIso,
+        deviceId: devId,
+        rssi: typeof rssi === 'number' ? rssi : prevState.rssi,
+        hasCreatedOrderForCurrentLoad: hasCreatedOrder,
+        tarePending: false,
+      });
+
+      res.json({
+        success: true,
+        tare: shouldTare,
+        weight: parsedWeight,
+        auto_order_created: Boolean(createdOrder),
+        invoice: createdOrder?.kode_invoice || null,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
   });
 
   // Endpoint simulator untuk menguji ESP32 langsung dari UI web tanpa hardware fisik

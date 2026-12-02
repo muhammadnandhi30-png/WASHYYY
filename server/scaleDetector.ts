@@ -31,7 +31,9 @@ export class ScaleDetector {
   private offlineTimer: NodeJS.Timeout | null = null;
 
   constructor() {
-    this.startWatchdog();
+    if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+      this.startWatchdog();
+    }
   }
 
   public setSocketIO(io: SocketIOServer) {

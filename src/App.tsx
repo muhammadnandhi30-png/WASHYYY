@@ -67,6 +67,8 @@ export default function App() {
   const cashierName = 'Kasir';
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const isSavingOrderRef = useRef(false);
+  const seenOrderIdsRef = useRef<Set<string>>(new Set());
+  const isInitialLoadedRef = useRef(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -82,6 +84,10 @@ export default function App() {
         api.getScaleStatus(),
       ]);
 
+      for (const o of ordersData) {
+        seenOrderIdsRef.current.add(o.id);
+      }
+      isInitialLoadedRef.current = true;
       setOrders(ordersData);
       setSettings(settingsData.settings);
       setSystemInfo(settingsData.system);
@@ -118,6 +124,7 @@ export default function App() {
 
     // Otomatis membuka pop-up hanya jika order draft baru terbentuk dari timbangan IoT
     socket.on('order:created', (newOrder: Order) => {
+      seenOrderIdsRef.current.add(newOrder.id);
       setOrders((prev) => {
         const exists = prev.some((o) => o.id === newOrder.id);
         if (exists) return prev.map((o) => (o.id === newOrder.id ? newOrder : o));
@@ -150,6 +157,22 @@ export default function App() {
       if (isSavingOrderRef.current) return;
       api.getOrders().then((latest) => {
         if (isSavingOrderRef.current) return;
+
+        // Jika di Vercel (tanpa Socket.IO) ada order draft baru dari timbangan ESP32, otomatis buka pop-up
+        if (isInitialLoadedRef.current) {
+          const newIoTDraft = latest.find(
+            (o) => o.is_draft && !seenOrderIdsRef.current.has(o.id)
+          );
+          for (const o of latest) {
+            seenOrderIdsRef.current.add(o.id);
+          }
+          if (newIoTDraft && !socket.connected) {
+            setActiveOrderModal(newIoTDraft);
+            setIsOrderModalOpen(true);
+            showToast(`Order baru terdeteksi: ${newIoTDraft.kode_invoice} (${newIoTDraft.berat} kg)`);
+          }
+        }
+
         setOrders((prev) => {
           const pendingOptimistic = prev.filter((o) => o.id.startsWith('new-'));
           const latestMap = new Map(latest.map((o) => [o.id, o]));
@@ -166,12 +189,25 @@ export default function App() {
       }).catch(() => {});
     };
 
-    const pollInterval = setInterval(syncLatestOrders, 5000);
-    const onFocus = () => syncLatestOrders();
+    // Polling live weight ESP32 saat berjalan di Vercel Serverless (ketika Socket.IO tidak aktif)
+    const syncScaleStatus = () => {
+      if (socket.connected || document.visibilityState !== 'visible') return;
+      api.getScaleStatus().then((s) => {
+        setScaleStatus(s);
+      }).catch(() => {});
+    };
+
+    const pollInterval = setInterval(syncLatestOrders, 3500);
+    const scalePollInterval = setInterval(syncScaleStatus, 2000);
+    const onFocus = () => {
+      syncLatestOrders();
+      syncScaleStatus();
+    };
     window.addEventListener('focus', onFocus);
 
     return () => {
       clearInterval(pollInterval);
+      clearInterval(scalePollInterval);
       window.removeEventListener('focus', onFocus);
       socket.off('weight:update');
       socket.off('scale:status');
@@ -303,6 +339,7 @@ export default function App() {
       }
 
       // 2. Perbarui dengan data resmi dari database
+      seenOrderIdsRef.current.add(savedOrder.id);
       setOrders((prev) => {
         if (isNew) {
           const withoutTemp = prev.filter((o) => o.id !== orderId && o.id !== savedOrder.id);

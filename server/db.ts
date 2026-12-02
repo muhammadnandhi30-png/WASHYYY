@@ -670,4 +670,73 @@ export const db = {
     }
     return notificationLogsStore;
   },
+
+  // IOT SCALE STATE (Sinkronisasi HTTP timbangan lintas container Vercel)
+  async getScaleState(): Promise<{
+    currentWeight: number;
+    isStable: boolean;
+    lastSeen: string | null;
+    deviceId: string;
+    rssi?: number;
+    hasCreatedOrderForCurrentLoad: boolean;
+    tarePending: boolean;
+  }> {
+    const defaultState = scaleStateStore;
+    if (isUsingSupabase && supabase) {
+      try {
+        const { data, error } = await runSupabase((client) =>
+          client.from('settings').select('value').eq('key', 'iot_scale_state').maybeSingle()
+        );
+        if (!error && data?.value) {
+          const parsed = JSON.parse(data.value);
+          scaleStateStore = { ...defaultState, ...parsed };
+          return scaleStateStore;
+        }
+      } catch (err) {
+        console.warn('[DB] Gagal membaca iot_scale_state:', err);
+      }
+    }
+    return scaleStateStore;
+  },
+
+  async saveScaleState(nextState: {
+    currentWeight: number;
+    isStable: boolean;
+    lastSeen: string | null;
+    deviceId: string;
+    rssi?: number;
+    hasCreatedOrderForCurrentLoad: boolean;
+    tarePending: boolean;
+  }): Promise<void> {
+    scaleStateStore = nextState;
+    if (isUsingSupabase && supabase) {
+      try {
+        await runSupabase((client) =>
+          client.from('settings').upsert({
+            key: 'iot_scale_state',
+            value: JSON.stringify(nextState),
+          })
+        );
+      } catch (err) {
+        console.warn('[DB] Gagal menyimpan iot_scale_state:', err);
+      }
+    }
+  },
+};
+
+let scaleStateStore: {
+  currentWeight: number;
+  isStable: boolean;
+  lastSeen: string | null;
+  deviceId: string;
+  rssi?: number;
+  hasCreatedOrderForCurrentLoad: boolean;
+  tarePending: boolean;
+} = {
+  currentWeight: 0,
+  isStable: false,
+  lastSeen: null,
+  deviceId: 'scale-01',
+  hasCreatedOrderForCurrentLoad: false,
+  tarePending: false,
 };
