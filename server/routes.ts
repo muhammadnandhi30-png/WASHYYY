@@ -41,7 +41,7 @@ export function createApiRouter(io: SocketIOServer) {
   // POST /api/orders - Buat order manual
   router.post('/orders', async (req, res) => {
     try {
-      const { berat, nama_pelanggan, nomor_wa, opsi_pengambilan, alamat, kategori_layanan, harga_per_kg, is_draft } = req.body;
+      const { berat, nama_pelanggan, nomor_wa, opsi_pengambilan, alamat, kategori_layanan, harga_per_kg, total_harga, items, is_draft } = req.body;
       const parsedWeight = parseFloat(berat);
       if (isNaN(parsedWeight) || parsedWeight <= 0) {
         return res.status(400).json({ success: false, error: 'Berat harus berupa angka positif' });
@@ -55,6 +55,8 @@ export function createApiRouter(io: SocketIOServer) {
         alamat,
         kategori_layanan,
         harga_per_kg: harga_per_kg !== undefined && !isNaN(parseFloat(harga_per_kg)) ? parseFloat(harga_per_kg) : undefined,
+        total_harga: total_harga !== undefined && !isNaN(parseFloat(total_harga)) ? parseFloat(total_harga) : undefined,
+        items: Array.isArray(items) ? items : undefined,
         is_draft: is_draft ?? false,
       });
 
@@ -80,7 +82,7 @@ export function createApiRouter(io: SocketIOServer) {
   router.patch('/orders/:id', async (req, res) => {
     try {
       const { id } = req.params;
-      const { nama_pelanggan, nomor_wa, opsi_pengambilan, alamat, berat, is_draft, kategori_layanan, harga_per_kg } = req.body;
+      const { nama_pelanggan, nomor_wa, opsi_pengambilan, alamat, berat, is_draft, kategori_layanan, harga_per_kg, total_harga, items } = req.body;
 
       // Validasi alamat bila opsi Delivery
       if (opsi_pengambilan === 'Delivery' && (!alamat || alamat.trim().length === 0)) {
@@ -101,6 +103,10 @@ export function createApiRouter(io: SocketIOServer) {
       if (harga_per_kg !== undefined && !isNaN(parseFloat(harga_per_kg))) {
         updates.harga_per_kg = parseFloat(harga_per_kg);
       }
+      if (total_harga !== undefined && !isNaN(parseFloat(total_harga))) {
+        updates.total_harga = parseFloat(total_harga);
+      }
+      if (Array.isArray(items)) updates.items = items;
 
       const order = await db.updateOrder(id, updates);
       if (!order) return res.status(404).json({ success: false, error: 'Order tidak ditemukan' });

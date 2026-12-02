@@ -7,7 +7,14 @@ export type StatusCucian = 'Menunggu' | 'Dicuci' | 'Selesai' | 'Diambil';
 export type OpsiPengambilan = 'Self Pick-up' | 'Delivery';
 export type StatusPembayaran = 'Belum Bayar' | 'Lunas';
 export type MetodePembayaran = 'Tunai' | 'Transfer' | 'QRIS';
-export type KategoriLayanan = 'Pakaian' | 'Sprey' | 'Karpet';
+export type KategoriLayanan = 'Pakaian' | 'Sprey' | 'Karpet' | 'Campuran';
+
+export interface OrderItem {
+  kategori: 'Pakaian' | 'Sprey' | 'Karpet';
+  berat: number;
+  harga_per_kg: number;
+  subtotal: number;
+}
 
 export interface Order {
   id: string;
@@ -23,6 +30,7 @@ export interface Order {
   status_pembayaran: StatusPembayaran;
   metode_pembayaran?: MetodePembayaran | null;
   kategori_layanan?: KategoriLayanan;
+  items?: OrderItem[];
   is_draft: boolean;
   created_at: string;
   updated_at: string;

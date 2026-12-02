@@ -265,10 +265,20 @@ export const OrderList: React.FC<OrderListProps> = ({
                     <span className="text-[11px] text-slate-500 block">Berat & Total:</span>
                     <div className="flex items-baseline space-x-1.5">
                       <span className="font-mono font-bold text-slate-900 text-base">{order.berat.toFixed(2)} kg</span>
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-100">
+                        {order.kategori_layanan || 'Pakaian'}
+                      </span>
                       <span className="text-xs font-mono font-semibold text-emerald-700">
                         Rp {order.total_harga.toLocaleString('id-ID')}
                       </span>
                     </div>
+                    {order.items && order.items.length > 1 && (
+                      <div className="text-[10px] text-slate-500 mt-0.5">
+                        {order.items
+                          .map((it) => `${it.kategori === 'Sprey' ? 'Sprey/Selimut' : it.kategori} ${it.berat}kg`)
+                          .join(' • ')}
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -456,6 +466,13 @@ export const OrderList: React.FC<OrderListProps> = ({
                           {order.kategori_layanan || 'Pakaian'}
                         </span>
                       </div>
+                      {order.items && order.items.length > 1 && (
+                        <div className="text-[10px] text-slate-500 mt-0.5 max-w-[200px] whitespace-normal leading-tight">
+                          {order.items
+                            .map((it) => `${it.kategori === 'Sprey' ? 'Selimut/Sprey' : it.kategori} ${it.berat}kg`)
+                            .join(', ')}
+                        </div>
+                      )}
                       <div className="text-xs font-mono text-emerald-700 font-semibold mt-0.5">
                         Rp {order.total_harga.toLocaleString('id-ID')}
                       </div>

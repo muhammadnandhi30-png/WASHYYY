@@ -35,15 +35,22 @@ export function exportOrdersToExcel(orders: Order[], filenamePrefix = 'Laporan_P
       minute: '2-digit',
     });
 
+    const kategoriLabel =
+      o.items && o.items.length > 1
+        ? `Campuran (${o.items
+            .map((it) => `${it.kategori === 'Sprey' ? 'Sprey/Selimut' : it.kategori} ${it.berat}kg`)
+            .join(', ')})`
+        : o.kategori_layanan || 'Pakaian';
+
     return [
       `"${o.kode_invoice}"`,
       `"${tanggal}"`,
       `"${waktu}"`,
       `"${(o.nama_pelanggan || '').replace(/"/g, '""')}"`,
       `"${(o.nomor_wa || '').replace(/"/g, '""')}"`,
-      `"${o.kategori_layanan || 'Pakaian'}"`,
+      `"${kategoriLabel}"`,
       o.berat.toFixed(2),
-      o.harga_per_kg,
+      o.items && o.items.length > 1 ? `"Campuran"` : o.harga_per_kg,
       o.total_harga,
       `"${o.opsi_pengambilan}"`,
       `"${(o.alamat || '').replace(/"/g, '""')}"`,

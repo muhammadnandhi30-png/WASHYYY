@@ -5,7 +5,7 @@
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
-import { Order, Settings, NotificationLog } from './types.js';
+import { Order, OrderItem, KategoriLayanan, Settings, NotificationLog } from './types.js';
 
 dotenv.config();
 
@@ -61,11 +61,57 @@ function isMissingColumnError(err: any, columnName: string): boolean {
   return (err?.code === '42703' || err?.code === 'PGRST204') && msg.includes(columnName.toLowerCase());
 }
 
-function inferKategori(order: Partial<Order>): 'Pakaian' | 'Sprey' | 'Karpet' {
+function inferKategori(order: Partial<Order>): KategoriLayanan {
+  if (order.items && Array.isArray(order.items) && order.items.length > 1) return 'Campuran';
+  if (order.items && Array.isArray(order.items) && order.items.length === 1) return order.items[0].kategori;
   if (order.kategori_layanan) return order.kategori_layanan;
   if (order.harga_per_kg && order.harga_per_kg === (settingsStore.harga_karpet || 15000)) return 'Karpet';
   if (order.harga_per_kg && order.harga_per_kg === (settingsStore.harga_sprei || 12000)) return 'Sprey';
   return 'Pakaian';
+}
+
+function getRateForCategory(cat: 'Pakaian' | 'Sprey' | 'Karpet', settings: Settings): number {
+  if (cat === 'Sprey') return settings.harga_sprei || 12000;
+  if (cat === 'Karpet') return settings.harga_karpet || 15000;
+  return settings.harga_pakaian || settings.harga_per_kg || 6000;
+}
+
+function computeOrderTotalsFromItems(
+  rawItems: Array<{ kategori: 'Pakaian' | 'Sprey' | 'Karpet'; berat: number; harga_per_kg?: number }>,
+  settings: Settings
+): {
+  items: OrderItem[];
+  berat: number;
+  harga_per_kg: number;
+  total_harga: number;
+  kategori_layanan: KategoriLayanan;
+} {
+  const cleanItems: OrderItem[] = rawItems
+    .filter((it) => it && Number(it.berat) > 0)
+    .map((it) => {
+      const b = Math.round(Number(it.berat) * 100) / 100;
+      const rate = Number(it.harga_per_kg) > 0 ? Number(it.harga_per_kg) : getRateForCategory(it.kategori, settings);
+      return {
+        kategori: it.kategori,
+        berat: b,
+        harga_per_kg: rate,
+        subtotal: Math.round(b * rate),
+      };
+    });
+
+  const totalBerat = Math.round(cleanItems.reduce((s, it) => s + it.berat, 0) * 100) / 100;
+  const totalHarga = cleanItems.reduce((s, it) => s + it.subtotal, 0);
+  const kategori: KategoriLayanan =
+    cleanItems.length > 1 ? 'Campuran' : (cleanItems[0]?.kategori || 'Pakaian');
+  const avgRate = totalBerat > 0 ? Math.round(totalHarga / totalBerat) : getRateForCategory('Pakaian', settings);
+
+  return {
+    items: cleanItems,
+    berat: totalBerat,
+    harga_per_kg: cleanItems.length === 1 ? cleanItems[0].harga_per_kg : avgRate,
+    total_harga: totalHarga,
+    kategori_layanan: kategori,
+  };
 }
 
 let settingsStore: Settings = {
@@ -173,11 +219,12 @@ async function insertOrderWithFallback(newOrder: Order): Promise<Order> {
     status_pembayaran: newOrder.status_pembayaran,
     is_draft: newOrder.is_draft,
     kategori_layanan: newOrder.kategori_layanan || 'Pakaian',
+    ...(newOrder.items ? { items: newOrder.items } : {}),
   };
 
   let attemptPayload = { ...basePayload };
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
       const { data: inserted, error } = await supabase
         .from('orders')
@@ -189,12 +236,17 @@ async function insertOrderWithFallback(newOrder: Order): Promise<Order> {
         return {
           ...newOrder,
           ...inserted,
+          items: inserted.items || newOrder.items,
           kategori_layanan: inserted.kategori_layanan || newOrder.kategori_layanan || inferKategori(inserted),
         };
       }
 
       if (error) {
-        if (isMissingColumnError(error, 'kategori_layanan')) {
+        if (isMissingColumnError(error, 'items') && 'items' in attemptPayload) {
+          delete attemptPayload.items;
+          continue;
+        }
+        if (isMissingColumnError(error, 'kategori_layanan') && 'kategori_layanan' in attemptPayload) {
           delete attemptPayload.kategori_layanan;
           continue;
         }
@@ -294,10 +346,16 @@ export const db = {
         .order('created_at', { ascending: false });
 
       if (!error && data) {
-        return (data as Order[]).map((o) => ({
-          ...o,
-          kategori_layanan: inferKategori(o),
-        }));
+        const storeMap = new Map(ordersStore.map((o) => [o.id, o]));
+        return (data as Order[]).map((o) => {
+          const cached = storeMap.get(o.id);
+          const mergedItems = o.items || cached?.items;
+          return {
+            ...o,
+            ...(mergedItems ? { items: mergedItems } : {}),
+            kategori_layanan: inferKategori({ ...o, items: mergedItems, kategori_layanan: o.kategori_layanan || cached?.kategori_layanan }),
+          };
+        });
       }
 
       if (error) {
@@ -321,7 +379,13 @@ export const db = {
         const { data, error } = await supabase.from('orders').select('*').eq('id', id).single();
         if (!error && data) {
           const order = data as Order;
-          return { ...order, kategori_layanan: inferKategori(order) };
+          const cached = ordersStore.find((o) => o.id === id);
+          const mergedItems = order.items || cached?.items;
+          return {
+            ...order,
+            ...(mergedItems ? { items: mergedItems } : {}),
+            kategori_layanan: inferKategori({ ...order, items: mergedItems, kategori_layanan: order.kategori_layanan || cached?.kategori_layanan }),
+          };
         }
       } catch (err) {
         console.error('[DB] Gagal query order by id dari Supabase:', err);
@@ -332,8 +396,10 @@ export const db = {
 
   async createOrder(data: {
     berat: number;
-    kategori_layanan?: 'Pakaian' | 'Sprey' | 'Karpet';
+    kategori_layanan?: KategoriLayanan;
     harga_per_kg?: number;
+    total_harga?: number;
+    items?: OrderItem[];
     nama_pelanggan?: string;
     nomor_wa?: string;
     opsi_pengambilan?: 'Self Pick-up' | 'Delivery';
@@ -341,16 +407,26 @@ export const db = {
     is_draft?: boolean;
   }): Promise<Order> {
     const settings = await this.getSettings();
-    const kategori = data.kategori_layanan || 'Pakaian';
+    let kategori: KategoriLayanan = data.kategori_layanan || 'Pakaian';
+    let roundedBerat = Math.round(data.berat * 100) / 100;
     let hargaPerKg = data.harga_per_kg;
-    if (!hargaPerKg || isNaN(hargaPerKg)) {
-      hargaPerKg = kategori === 'Sprey' ? (settings.harga_sprei || 12000)
-                 : kategori === 'Karpet' ? (settings.harga_karpet || 15000)
-                 : (settings.harga_pakaian || settings.harga_per_kg || 6000);
-    }
+    let totalHarga = 0;
+    let normalizedItems: OrderItem[] | undefined = undefined;
 
-    const roundedBerat = Math.round(data.berat * 100) / 100;
-    const totalHarga = Math.round(roundedBerat * hargaPerKg);
+    if (Array.isArray(data.items) && data.items.length > 0) {
+      const computed = computeOrderTotalsFromItems(data.items, settings);
+      normalizedItems = computed.items;
+      roundedBerat = computed.berat;
+      hargaPerKg = computed.harga_per_kg;
+      totalHarga = computed.total_harga;
+      kategori = computed.kategori_layanan;
+    } else {
+      const singleCat = kategori === 'Campuran' ? 'Pakaian' : kategori;
+      if (!hargaPerKg || isNaN(hargaPerKg)) {
+        hargaPerKg = getRateForCategory(singleCat, settings);
+      }
+      totalHarga = Math.round(roundedBerat * hargaPerKg);
+    }
 
     const newOrder: Order = {
       id: crypto.randomUUID(),
@@ -358,7 +434,7 @@ export const db = {
       nama_pelanggan: data.nama_pelanggan?.trim() || 'Pelanggan Baru',
       nomor_wa: data.nomor_wa?.trim() || '',
       berat: roundedBerat,
-      harga_per_kg: hargaPerKg,
+      harga_per_kg: hargaPerKg || 6000,
       total_harga: totalHarga,
       status_cucian: 'Menunggu',
       opsi_pengambilan: data.opsi_pengambilan || 'Self Pick-up',
@@ -366,6 +442,7 @@ export const db = {
       status_pembayaran: 'Belum Bayar',
       metode_pembayaran: null,
       kategori_layanan: kategori,
+      ...(normalizedItems ? { items: normalizedItems } : {}),
       is_draft: data.is_draft ?? false,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -391,17 +468,28 @@ export const db = {
     }
     if (!current) return null;
 
+    const settings = await this.getSettings();
     const updated: Order = {
       ...current,
       ...updates,
       updated_at: new Date().toISOString(),
     };
 
-    // Kalkulasi ulang total harga jika berat atau harga_per_kg diubah
-    if (updates.berat !== undefined || updates.harga_per_kg !== undefined) {
+    // Jika items campuran dikirim, hitung total dari rincian item
+    if (Array.isArray(updates.items) && updates.items.length > 0) {
+      const computed = computeOrderTotalsFromItems(updates.items, settings);
+      updated.items = computed.items;
+      updated.berat = computed.berat;
+      updated.harga_per_kg = computed.harga_per_kg;
+      updated.total_harga = computed.total_harga;
+      updated.kategori_layanan = computed.kategori_layanan;
+    } else if (updates.berat !== undefined || updates.harga_per_kg !== undefined) {
       const b = updates.berat ?? current.berat;
       const h = updates.harga_per_kg ?? current.harga_per_kg;
       updated.total_harga = Math.round(b * h);
+      if (updates.items !== undefined) {
+        updated.items = updates.items;
+      }
     }
 
     const idx = ordersStore.findIndex((o) => o.id === id);
@@ -425,11 +513,12 @@ export const db = {
         'status_pembayaran',
         'metode_pembayaran',
         'kategori_layanan',
+        'items',
         'is_draft',
       ];
       for (const col of safeColumns) {
-        if ((updates as any)[col] !== undefined) {
-          payload[col] = (updates as any)[col];
+        if ((updated as any)[col] !== undefined && ((updates as any)[col] !== undefined || (Array.isArray(updates.items) && ['berat', 'harga_per_kg', 'total_harga', 'kategori_layanan', 'items'].includes(col)))) {
+          payload[col] = (updated as any)[col];
         }
       }
       if (updates.berat !== undefined || updates.harga_per_kg !== undefined) {
@@ -438,23 +527,27 @@ export const db = {
       payload.updated_at = updated.updated_at;
 
       try {
-        let { data: row, error } = await supabase
-          .from('orders')
-          .update(payload)
-          .eq('id', id)
-          .select()
-          .single();
-
-        if (error && isMissingColumnError(error, 'kategori_layanan')) {
-          delete payload.kategori_layanan;
-          const retry = await supabase
+        let row: any = null;
+        let error: any = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const res = await supabase
             .from('orders')
             .update(payload)
             .eq('id', id)
             .select()
             .single();
-          row = retry.data;
-          error = retry.error;
+          row = res.data;
+          error = res.error;
+          if (!error) break;
+          if (isMissingColumnError(error, 'items') && 'items' in payload) {
+            delete payload.items;
+            continue;
+          }
+          if (isMissingColumnError(error, 'kategori_layanan') && 'kategori_layanan' in payload) {
+            delete payload.kategori_layanan;
+            continue;
+          }
+          break;
         }
 
         if (error) {
@@ -468,7 +561,8 @@ export const db = {
           return {
             ...updated,
             ...row,
-            kategori_layanan: updates.kategori_layanan || row.kategori_layanan || inferKategori(row),
+            items: row.items || updated.items,
+            kategori_layanan: updates.kategori_layanan || updated.kategori_layanan || row.kategori_layanan || inferKategori(row),
           };
         }
       } catch (err: any) {

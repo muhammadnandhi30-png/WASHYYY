@@ -33,6 +33,15 @@ export function formatRupiah(num: number): string {
   return new Intl.NumberFormat('id-ID').format(num);
 }
 
+function formatLayananLabel(order: Order): string {
+  if (order.items && order.items.length > 1) {
+    return order.items
+      .map((it) => `${it.kategori === 'Sprey' ? 'Sprey/Selimut' : it.kategori} (${it.berat} kg)`)
+      .join(', ');
+  }
+  return order.kategori_layanan || 'Pakaian';
+}
+
 function formatTemplate(template: string, vars: Record<string, string | number>): string {
   let res = template;
   for (const [key, val] of Object.entries(vars)) {
@@ -182,7 +191,7 @@ export const fonnteService = {
     const tpl = settings.template_wa_konfirmasi || defaultTpl;
     const pesan = formatTemplate(tpl, {
       nama: order.nama_pelanggan,
-      layanan: order.kategori_layanan || 'Pakaian',
+      layanan: formatLayananLabel(order),
       berat: order.berat,
       toko: settings.nama_laundry,
       invoice: order.kode_invoice,
@@ -199,6 +208,7 @@ export const fonnteService = {
   async sendOrderCompleted(order: Order) {
     const settings = await db.getSettings();
     const formattedTotal = formatRupiah(order.total_harga);
+    const layananLabel = formatLayananLabel(order);
     let pesan = '';
 
     if (order.opsi_pengambilan === 'Delivery') {
@@ -206,7 +216,7 @@ export const fonnteService = {
       const tpl = settings.template_wa_selesai_delivery || defaultTpl;
       pesan = formatTemplate(tpl, {
         nama: order.nama_pelanggan,
-        layanan: order.kategori_layanan || 'Pakaian',
+        layanan: layananLabel,
         berat: order.berat,
         toko: settings.nama_laundry,
         invoice: order.kode_invoice,
@@ -218,7 +228,7 @@ export const fonnteService = {
       const tpl = settings.template_wa_selesai_pickup || defaultTpl;
       pesan = formatTemplate(tpl, {
         nama: order.nama_pelanggan,
-        layanan: order.kategori_layanan || 'Pakaian',
+        layanan: layananLabel,
         berat: order.berat,
         toko: settings.nama_laundry,
         invoice: order.kode_invoice,

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Order, Settings, ScaleStatus, NotificationLog, KategoriLayanan } from '../types.js';
+import { Order, OrderItem, Settings, ScaleStatus, NotificationLog, KategoriLayanan } from '../types.js';
 
 const API_BASE = '/api';
 
@@ -31,6 +31,8 @@ export const api = {
     alamat?: string;
     kategori_layanan?: KategoriLayanan;
     harga_per_kg?: number;
+    total_harga?: number;
+    items?: OrderItem[];
     is_draft?: boolean;
   }): Promise<Order> {
     const res = await fetch(`${API_BASE}/orders`, {

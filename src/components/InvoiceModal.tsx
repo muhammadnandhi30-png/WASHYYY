@@ -126,19 +126,39 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               Rincian Layanan
             </div>
 
-            <div className="flex justify-between items-baseline text-xs">
-              <div>
-                <span className="font-bold text-slate-900">
-                  {order.kategori_layanan || 'Pakaian (Kiloan)'}
-                </span>
-                <span className="text-slate-500 block text-[11px]">
-                  {order.berat.toFixed(2)} kg &times; Rp {order.harga_per_kg.toLocaleString('id-ID')}
+            {order.items && order.items.length > 0 ? (
+              <div className="space-y-2">
+                {order.items.map((item, idx) => (
+                  <div key={idx} className="flex justify-between items-baseline text-xs">
+                    <div>
+                      <span className="font-bold text-slate-900">
+                        {item.kategori === 'Sprey' ? 'Sprey / Selimut' : item.kategori}
+                      </span>
+                      <span className="text-slate-500 block text-[11px]">
+                        {item.berat.toFixed(2)} kg &times; Rp {item.harga_per_kg.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <span className="font-mono font-bold text-slate-900">
+                      Rp {item.subtotal.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex justify-between items-baseline text-xs">
+                <div>
+                  <span className="font-bold text-slate-900">
+                    {order.kategori_layanan || 'Pakaian (Kiloan)'}
+                  </span>
+                  <span className="text-slate-500 block text-[11px]">
+                    {order.berat.toFixed(2)} kg &times; Rp {order.harga_per_kg.toLocaleString('id-ID')}
+                  </span>
+                </div>
+                <span className="font-mono font-bold text-slate-900">
+                  Rp {order.total_harga.toLocaleString('id-ID')}
                 </span>
               </div>
-              <span className="font-mono font-bold text-slate-900">
-                Rp {order.total_harga.toLocaleString('id-ID')}
-              </span>
-            </div>
+            )}
           </div>
 
           {/* Total & Status Pembayaran */}

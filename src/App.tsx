@@ -249,6 +249,11 @@ export default function App() {
     isSavingOrderRef.current = true;
 
     // 1. Optimistic Update instan ke state lokal
+    const optimisticTotal =
+      data.total_harga !== undefined
+        ? data.total_harga
+        : Math.round((data.berat || 1.0) * (data.harga_per_kg || 6000));
+
     const optimisticOrder: Order = {
       id: orderId,
       kode_invoice: isNew ? 'Menyimpan...' : (activeOrderModal?.kode_invoice || 'LDR-REF'),
@@ -256,13 +261,14 @@ export default function App() {
       nomor_wa: data.nomor_wa || '',
       berat: data.berat || 1.0,
       harga_per_kg: data.harga_per_kg || 6000,
-      total_harga: Math.round((data.berat || 1.0) * (data.harga_per_kg || 6000)),
+      total_harga: optimisticTotal,
       status_cucian: 'Menunggu',
       opsi_pengambilan: data.opsi_pengambilan || 'Self Pick-up',
       alamat: data.alamat || '',
       status_pembayaran: 'Belum Bayar',
       metode_pembayaran: null,
       kategori_layanan: data.kategori_layanan || 'Pakaian',
+      ...(data.items ? { items: data.items } : {}),
       is_draft: data.is_draft ?? false,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -288,6 +294,8 @@ export default function App() {
           alamat: data.alamat,
           kategori_layanan: data.kategori_layanan,
           harga_per_kg: data.harga_per_kg,
+          total_harga: data.total_harga,
+          items: data.items,
           is_draft: data.is_draft,
         });
       } else {

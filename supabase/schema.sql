@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS public.orders (
     metode_pembayaran VARCHAR(20) 
         CHECK (metode_pembayaran IS NULL OR metode_pembayaran IN ('Tunai', 'Transfer', 'QRIS')),
     kategori_layanan VARCHAR(30) DEFAULT 'Pakaian',
+    items JSONB DEFAULT NULL,
     is_draft BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT TIMEZONE('Asia/Jakarta', NOW()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT TIMEZONE('Asia/Jakarta', NOW()),
